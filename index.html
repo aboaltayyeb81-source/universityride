@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>يونيفرسيتي رايد</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap">
+<style>
+:root{--bg:#EEF2F6;--s:#fff;--ink:#14243A;--mut:#5B6879;--line:#D5DDE7;--deep:#14324A;--dk:#fff;--acc:#F2B705;--ak:#241B00;--ok:#1E7B50;--bad:#B3261E}
+@media (prefers-color-scheme:dark){:root{--bg:#0D1722;--s:#16263A;--ink:#EAF0F7;--mut:#9AA9BC;--line:#2A3C54;--deep:#0A2236;--ok:#4CC38A;--bad:#FF7B6B}}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:"Tajawal",Tahoma,Arial,sans-serif;font-size:16px;line-height:1.55}
+.app{max-width:760px;margin:0 auto;padding-bottom:40px}
+header{background:var(--deep);color:var(--dk);padding:14px 16px;display:flex;justify-content:space-between;align-items:center}
+header h1{margin:0;font-size:19px}header span{font-size:13px;opacity:.85}
+nav{display:flex;gap:6px;padding:10px 12px;overflow-x:auto}
+nav button{flex:none;padding:9px 14px;border:1px solid var(--line);background:var(--s);color:var(--ink);border-radius:10px;font:inherit;font-weight:700;cursor:pointer}
+nav button.on{background:var(--deep);color:var(--dk)}
+main{padding:0 12px}
+.card{background:var(--s);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{font-size:17px;margin:0 0 8px}
+label{display:block;font-size:14px;color:var(--mut);margin:9px 0 3px}
+select,input{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit}
+input[type=checkbox]{width:auto}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{display:block;width:100%;margin-top:10px;padding:12px;border:0;border-radius:12px;background:var(--deep);color:var(--dk);font:inherit;font-weight:800;cursor:pointer}
+.btn.a{background:var(--acc);color:var(--ak)}.btn.g{background:transparent;color:var(--ink);border:1px solid var(--line)}.btn.sm{display:inline-block;width:auto;padding:6px 12px;margin:6px 6px 0 0;font-size:14px}
+.btn:disabled{opacity:.4}
+.row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px dashed var(--line)}.row:last-child{border:0}
+.mut{color:var(--mut);font-size:14px}
+.px{border:1px solid var(--line);border-radius:10px;padding:9px;margin-top:8px;display:block}
+.tag{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid var(--line)}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.hid{display:none}
+</style>
+</head>
+<body>
+<div class="app">
+<header><h1>يونيفرسيتي رايد</h1><span id="who"></span></header>
+<nav id="nav" class="hid"></nav>
+<main id="m"></main>
+</div>
+<div id="rc"></div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getAuth, RecaptchaVerifier, signInWithPhoneNumber, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, addDoc, collection, query, where, onSnapshot, updateDoc, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBfX7pxUPbRYD17xhpPl1kjx2n5uzu69pI",
+  authDomain: "universityride-42d09.firebaseapp.com",
+  projectId: "universityride-42d09",
+  storageBucket: "universityride-42d09.firebasestorage.app",
+  messagingSenderId: "235613929172",
+  appId: "1:235613929172:web:7f2cdfdc5ffc4f02cb4541"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app); auth.languageCode = "ar";
+const db = getFirestore(app);
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const f = n => (Math.round(n * 1000) / 1000).toFixed(3) + " د.أ";
+const FARE = { 1: 4, 2: 5, 3: 5, 4: 6 };
+const ZONES = ["البنيات", "المقابلين", "الياسمين", "أم القصير", "حي نزال"];
+const shares = (fare, n) => { const t = Math.round(fare * 1000), b = Math.floor(t / n), r = t - b * n; return Array.from({ length: n }, (_, i) => (b + (i < r ? 1 : 0)) / 1000); };
+const ST = { pending: "بانتظار التوزيع", assigned: "معيّنة", started: "جارية", completed: "مكتملة", cancelled: "ملغية" };
+
+let U = null, subs = [], D = { b: [], t: [], px: [], u: [] }, tab = "main", sel = {}, gc = "", conf = null, rv = null;
+const stop = () => { subs.forEach(u => u()); subs = []; D = { b: [], t: [], px: [], u: [] }; };
+const watch = (q, key) => subs.push(onSnapshot(q, s => { D[key] = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, e => console.error(key, e)));
+
+/* ---------- login (SMS OTP) ---------- */
+function showLogin() {
+  $("#nav").classList.add("hid"); $("#who").textContent = "";
+  $("#m").innerHTML = `<div class="card"><h2>تسجيل الدخول</h2><label>رقم هاتفك</label><input id="ph" type="tel" placeholder="07XXXXXXXX" autocomplete="tel">
+  <button class="btn a" id="send">إرسال رمز التحقق</button>
+  <div id="cs" class="hid"><label>رمز التحقق (SMS)</label><input id="cd" inputmode="numeric" autocomplete="one-time-code"><button class="btn" id="ver">تأكيد</button></div></div>`;
+  $("#send").onclick = async () => {
+    const p = $("#ph").value.trim();
+    if (!/^07\d{8}$/.test(p)) return alert("اكتب رقم هاتف صحيح (07XXXXXXXX)");
+    try {
+      if (!rv) rv = new RecaptchaVerifier(auth, "rc", { size: "invisible" });
+      conf = await signInWithPhoneNumber(auth, "+962" + p.slice(1), rv);
+      $("#cs").classList.remove("hid");
+    } catch (e) { alert("تعذّر إرسال الرمز: " + e.code); try { rv.clear(); } catch (x) {} rv = null; }
+  };
+  $("#ver").onclick = async () => { try { await conf.confirm($("#cd").value.trim()); } catch (e) { alert("الرمز غير صحيح"); } };
+}
+
+onAuthStateChanged(auth, async user => {
+  stop();
+  if (!user) { U = null; showLogin(); return; }
+  const ref = doc(db, "users", user.uid);
+  let s = await getDoc(ref);
+  if (!s.exists()) {
+    const n = (prompt("اسمك الكامل؟") || "").trim();
+    await setDoc(ref, { name: n, phone: "0" + user.phoneNumber.slice(4), role: "student", active: true, created: serverTimestamp() });
+    s = await getDoc(ref);
+  }
+  U = { uid: user.uid, ...s.data() };
+  if (U.active === false) { alert("حسابك موقوف"); signOut(auth); return; }
+  const r = U.role;
+  if (r === "student") { watch(query(collection(db, "bookings"), where("uid", "==", U.uid)), "b"); watch(query(collection(db, "trips"), where("passengerUids", "array-contains", U.uid)), "t"); }
+  else if (r === "captain") { watch(query(collection(db, "trips"), where("captainId", "==", U.uid)), "t"); watch(query(collection(db, "tripPax"), where("captainId", "==", U.uid)), "px"); }
+  else { watch(collection(db, "bookings"), "b"); watch(collection(db, "trips"), "t"); watch(collection(db, "users"), "u"); }
+  tab = "main"; render();
+});
+
+/* ---------- views ---------- */
+function render() {
+  if (!U) return;
+  const nav = $("#nav"), r = U.role, admin = r === "admin" || r === "super";
+  $("#who").textContent = U.name + " – " + ({ student: "طالب", captain: "كابتن", admin: "مشرف", super: "مدير عام" }[r] || r);
+  const tabs = admin ? [["main", "التجميع والتعيين"], ["trips", "الرحلات"], ["users", "المستخدمون"]] : [["main", "الرئيسية"]];
+  nav.classList.remove("hid");
+  nav.innerHTML = tabs.map(t => `<button data-tab="${t[0]}" class="${t[0] === tab ? "on" : ""}">${t[1]}</button>`).join("") + `<button data-a="out">خروج</button>`;
+  $("#m").innerHTML = r === "student" ? studentV() : r === "captain" ? captainV() : tab === "trips" ? adminTrips() : tab === "users" ? adminUsers() : adminAssign();
+}
+const byDate = a => a.slice().sort((x, y) => (y.createdAt?.seconds || 0) - (x.createdAt?.seconds || 0));
+
+function studentV() {
+  const mine = byDate(D.b);
+  return `<div class="card"><h2>حجز رحلة جامعية</h2>
+  <div class="g2"><div><label>المنطقة</label><select id="bz">${ZONES.map(z => `<option>${z}</option>`).join("")}</select></div><div><label>الاتجاه</label><select id="bi"><option value="ذهاب">ذهاب للجامعة</option><option value="عودة">عودة من الجامعة</option></select></div></div>
+  <div class="g2"><div><label>التاريخ</label><input id="bd" type="date" value="${new Date().toISOString().slice(0, 10)}"></div><div><label>الوقت</label><input id="bt" type="time" value="08:00"></div></div>
+  <div class="g2"><div><label>المقاعد (حتى 4)</label><select id="bs"><option>1</option><option>2</option><option>3</option><option>4</option></select></div><div><label>الدفع بعد الوصول</label><select id="by"><option>نقداً</option><option>CliQ</option></select></div></div>
+  <label>موقع الاستلام (وصف أو رابط خريطة)</label><input id="bl"><label>أسماء وأرقام المرافقين (إن وجدوا)</label><input id="bc">
+  <p class="mut">الأجرة تقديرية (1 = 4، 2 = 5، 3 = 5، 4 = 6 د.أ للمركبة). الأجرة النهائية بعد التجميع.</p>
+  <button class="btn a" data-a="book">تأكيد الحجز</button></div>
+  ${D.t.length ? `<div class="card"><h2>رحلاتي</h2>${byDate(D.t).map(t => `<div class="px"><div class="row"><b>${esc(t.date)} ${esc(t.time)}</b><span class="tag">${ST[t.status]}</span></div>
+  <div>الكابتن: ${esc(t.captain.name)} – ${esc(t.captain.phone)}</div><div class="mut">المركبة: ${esc(t.captain.car)}</div>
+  <div class="mut">ركاب المركبة: ${t.paxNames.map(esc).join("، ")}</div><div class="row"><span>حصتك</span><b>${f(t.shares[U.uid] || 0)}</b></div></div>`).join("")}</div>` : ""}
+  <div class="card"><h2>حجوزاتي</h2>${mine.length ? mine.map(b => `<div class="px"><div class="row"><b>${esc(b.zone)} – ${b.seats} مقعد</b><span class="tag ${b.status === "cancelled" ? "bad" : ""}">${ST[b.status]}</span></div><div class="mut">${esc(b.dir)} ${esc(b.date)} ${esc(b.time)} – ${esc(b.pay)} – ${f(b.price)}</div>${b.status === "pending" ? `<button class="btn g sm" data-a="cancel" data-id="${b.id}">إلغاء (مجاني قبل التعيين)</button>` : ""}</div>`).join("") : '<p class="mut">لا توجد حجوزات.</p>'}</div>`;
+}
+function captainV() {
+  if (!D.t.length) return `<div class="card"><p class="mut">لا توجد رحلات معيّنة لك الآن. الإدارة هي التي تعيّن الرحلات.</p></div>`;
+  return byDate(D.t).map(t => `<div class="card"><div class="row"><b>${esc(t.date)} ${esc(t.time)}</b><span class="tag">${ST[t.status]}</span></div><div class="mut">${esc(t.captain.car)}</div>
+  ${t.status === "completed" ? '<p class="mut">اكتملت الرحلة. تم إخفاء بيانات الركاب.</p>' : D.px.filter(p => p.tripId === t.id).map(p => `<div class="px"><b>${esc(p.name)}</b> – ${p.seats} مقعد<div>${esc(p.phone)}</div><div class="mut">${esc(p.zone)}${p.loc ? " – " + esc(p.loc) : ""} – ${esc(p.pay)}</div>${p.comp ? `<div class="mut">مرافقون: ${esc(p.comp)}</div>` : ""}</div>`).join("")}
+  ${t.status === "assigned" ? `<button class="btn" data-a="tst" data-id="${t.id}" data-s="started">بدء الرحلة</button>` : ""}${t.status === "started" ? `<button class="btn a" data-a="tst" data-id="${t.id}" data-s="completed">وصلت الجامعة – إنهاء الرحلة</button>` : ""}</div>`).join("");
+}
+function adminAssign() {
+  const pend = D.b.filter(b => b.status === "pending"), ch = pend.filter(b => sel[b.id]), n = ch.reduce((s, b) => s + b.seats, 0);
+  const caps = D.u.filter(u => u.role === "captain" && u.active !== false), sh = n && n <= 4 ? shares(FARE[n], n) : [];
+  return `<div class="card"><h2>حجوزات بانتظار التوزيع</h2>${pend.length ? pend.map(b => `<label class="px" style="color:var(--ink)"><input type="checkbox" data-sel="${b.id}" ${sel[b.id] ? "checked" : ""}> <b>${esc(b.name)}</b> – ${esc(b.zone)} – ${b.seats} مقعد – ${esc(b.date)} ${esc(b.time)}<div class="mut">${esc(b.phone)} – ${esc(b.pay)}</div></label>`).join("") : '<p class="mut">لا توجد حجوزات.</p>'}</div>
+  <div class="card"><div class="row"><span>المقاعد المختارة</span><b>${n} / 4</b></div>${sh.length ? `<div class="row"><span>الأجرة النهائية</span><b>${f(FARE[n])}</b></div><div class="row"><span>حصص المقاعد</span><b>${sh.map(f).join(" + ")}</b></div>` : ""}
+  <label>الكابتن</label><select id="gc"><option value="">اختر</option>${caps.map(c => `<option value="${c.id}" ${gc === c.id ? "selected" : ""}>${esc(c.name)} – ${esc(c.phone)}</option>`).join("")}</select>
+  <label>المركبة ورقمها</label><input id="gv"><button class="btn a" data-a="mk" ${n >= 1 && n <= 4 && gc ? "" : "disabled"}>تعيين الكابتن وإبلاغ الركاب</button></div>`;
+}
+function adminTrips() {
+  return byDate(D.t).map(t => `<div class="card"><div class="row"><b>${esc(t.date)} ${esc(t.time)}</b><span class="tag">${ST[t.status]}</span></div><div class="mut">${esc(t.captain.name)} – ${esc(t.captain.car)}</div><div>${t.paxNames.map(esc).join("، ")}</div><div class="row"><span>الأجرة</span><b>${f(t.fare)}</b></div>
+  ${t.status === "assigned" ? `<button class="btn g sm" data-a="tst" data-id="${t.id}" data-s="started">بدء</button>` : ""}${t.status === "started" ? `<button class="btn g sm" data-a="tst" data-id="${t.id}" data-s="completed">إكمال</button>` : ""}</div>`).join("") || '<div class="card"><p class="mut">لا توجد رحلات.</p></div>';
+}
+function adminUsers() {
+  const sup = U.role === "super";
+  return `<div class="card"><h2>المستخدمون</h2>${sup ? "" : '<p class="mut">تغيير الأدوار للمدير العام فقط.</p>'}${D.u.map(u => `<div class="px"><div class="row"><b>${esc(u.name)}</b><span class="mut">${esc(u.phone)}</span></div>${sup ? `<select data-role="${u.id}">${["student", "captain", "admin", "super"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${{ student: "طالب", captain: "كابتن", admin: "مشرف", super: "مدير عام" }[r]}</option>`).join("")}</select><button class="btn g sm" data-a="act" data-id="${u.id}">${u.active === false ? "تفعيل" : "إيقاف"}</button>` : `<span class="tag">${{ student: "طالب", captain: "كابتن", admin: "مشرف", super: "مدير عام" }[u.role]}</span>${u.active === false ? ' <span class="tag bad">موقوف</span>' : ""}`}</div>`).join("")}</div>`;
+}
+
+/* ---------- actions ---------- */
+document.addEventListener("click", async e => {
+  const tb = e.target.closest("[data-tab]"); if (tb) { tab = tb.dataset.tab; render(); return; }
+  const el = e.target.closest("[data-a]"); if (!el || !U) return;
+  const a = el.dataset.a, id = el.dataset.id, v = i => $("#" + i) ? $("#" + i).value.trim() : "";
+  try {
+    if (a === "out") { await signOut(auth); }
+    else if (a === "book") {
+      const seats = +v("bs");
+      await addDoc(collection(db, "bookings"), { uid: U.uid, name: U.name, phone: U.phone, kind: "uni", zone: v("bz"), dir: v("bi"), date: v("bd"), time: v("bt"), seats, pay: v("by"), loc: v("bl"), comp: v("bc"), price: FARE[seats], status: "pending", createdAt: serverTimestamp() });
+      alert("تم الحجز. بانتظار توزيع الإدارة.");
+    }
+    else if (a === "cancel") { await updateDoc(doc(db, "bookings", id), { status: "cancelled" }); }
+    else if (a === "tst") { await updateDoc(doc(db, "trips", id), { status: el.dataset.s }); }
+    else if (a === "act") { const u = D.u.find(u => u.id === id); await updateDoc(doc(db, "users", id), { active: u.active === false }); }
+    else if (a === "mk") {
+      const bs = D.b.filter(b => b.status === "pending" && sel[b.id]), n = bs.reduce((s, b) => s + b.seats, 0), cap = D.u.find(u => u.id === gc);
+      if (!bs.length || n > 4 || !cap) return;
+      const fare = FARE[n], sh = shares(fare, n), per = {}; let k = 0;
+      bs.forEach(b => { let x = 0; for (let i = 0; i < b.seats; i++) x += sh[k++]; per[b.uid] = Math.round(((per[b.uid] || 0) + x) * 1000) / 1000; });
+      const tref = doc(collection(db, "trips")), batch = writeBatch(db);
+      batch.set(tref, { captainId: gc, captain: { name: cap.name, phone: cap.phone, car: v("gv") }, passengerUids: [...new Set(bs.map(b => b.uid))], paxNames: bs.map(b => b.name), shares: per, fare, status: "assigned", date: bs[0].date, time: bs[0].time, createdAt: serverTimestamp() });
+      bs.forEach(b => {
+        batch.set(doc(collection(db, "tripPax")), { tripId: tref.id, captainId: gc, bookingId: b.id, name: b.name, phone: b.phone, zone: b.zone, loc: b.loc || "", pay: b.pay, seats: b.seats, time: b.time, comp: b.comp || "" });
+        batch.update(doc(db, "bookings", b.id), { status: "assigned", tripId: tref.id });
+      });
+      await batch.commit(); sel = {}; gc = ""; tab = "trips"; render();
+    }
+  } catch (er) { alert("تعذّر تنفيذ العملية: " + (er.code || er.message)); }
+});
+document.addEventListener("change", async e => {
+  const t = e.target; if (!U) return;
+  if (t.dataset.sel) { sel[t.dataset.sel] = t.checked; render(); }
+  else if (t.id === "gc") { gc = t.value; render(); }
+  else if (t.dataset.role) { try { await updateDoc(doc(db, "users", t.dataset.role), { role: t.value }); } catch (er) { alert("تعذّر التغيير: " + (er.code || er.message)); } }
+});
+</script>
+</body>
+</html>
